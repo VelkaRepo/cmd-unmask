@@ -134,7 +134,7 @@ def _extract_selection_keywords(verdict: TriageVerdict, max_keywords: int = 8) -
     for ioc in verdict.iocs:
         if len(keywords) >= max_keywords:
             break
-        if ioc.ioc_type in ("url", "domain", "ip", "hash"):
+        if ioc.ioc_type in ("url", "domain", "ipv4", "ipv6", "hash_md5", "hash_sha1", "hash_sha256"):
             _add(ioc.raw_value)
 
     if not keywords and payload.strip():
@@ -228,9 +228,10 @@ def generate_sigma_rule(
 
 def _format_yaml_scalar(value: str, force_quote: bool = False) -> str:
     """Format a scalar string safely for YAML without external libraries."""
-    if not force_quote and _SAFE_UNQUOTED_RE.match(value):
-        return value
-    escaped = value.replace("'", "''")
+    single_line = value.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    if not force_quote and _SAFE_UNQUOTED_RE.match(single_line):
+        return single_line
+    escaped = single_line.replace("'", "''")
     return f"'{escaped}'"
 
 
