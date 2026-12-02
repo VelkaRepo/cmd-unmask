@@ -171,16 +171,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print complete multi-line unmasked payloads without head/tail truncation.",
     )
-    common.add_argument(
-        "--no-copy",
-        action="store_true",
-        help="Disable automatic clipboard copy of the SOC Ticket Note on interactive runs.",
-    )
-    common.add_argument(
-        "--no-sigma",
-        action="store_true",
-        help="Disable automatic Sigma YAML output on non-benign interactive runs.",
-    )
 
     output_det = parser.add_argument_group("Output & Detection")
     output_det.add_argument(
@@ -403,10 +393,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     defang = not args.no_defang
 
-    auto_sigma_eligible = False
-
     sigma_rules = []
-    if args.sigma or args.sigma_out or auto_sigma_eligible:
+    if args.sigma or args.sigma_out:
         for v in verdicts:
             rule = generate_sigma_rule(v)
             if rule is not None:
@@ -445,22 +433,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write(render_jsonl(verdicts, defang=defang))
     elif args.format == "markdown":
         sys.stdout.write(render_markdown(verdicts, defang=defang))
-        if auto_sigma_eligible and sigma_rules:
-            sys.stdout.write(
-                "\n### Auto-Synthesized Sigma Rule\n```yaml\n"
-                + render_sigma_yaml_bundle(sigma_rules).rstrip()
-                + "\n```\n"
-            )
     else:
         sys.stdout.write(render_pretty(verdicts, defang=defang, color=use_color, full=args.full))
-        if auto_sigma_eligible and sigma_rules:
-            c_bold = "\x1b[1m" if use_color else ""
-            c_cyan = "\x1b[36m" if use_color else ""
-            c_reset = "\x1b[0m" if use_color else ""
-            sys.stdout.write(
-                f"\n{c_bold}{c_cyan}[+] AUTO-SYNTHESIZED SIGMA RULE{c_reset}\n"
-                + render_sigma_yaml_bundle(sigma_rules)
-            )
         if args.show_note and verdicts:
             sys.stdout.write(
                 "\n"
@@ -472,7 +446,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             )
 
-    should_copy = bool(verdicts) and args.copy_note and not args.no_copy
+    should_copy = bool(verdicts) and args.copy_note
     if should_copy:
         combined_notes = "\n\n".join(
             build_soc_ticket_note(v, defang=defang, full=args.full) for v in verdicts

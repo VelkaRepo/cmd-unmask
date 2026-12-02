@@ -142,8 +142,6 @@ Matches `python -m cmd_unmask --help`:
 | `-f`, `--file` | `FILE` | Path to raw text, JSON, or JSONL input file | `None` |
 | `-p`, `--paste` | — | Read obfuscated command directly from the OS clipboard | `False` |
 | `--full` | — | Print complete multi-line unmasked payloads without head/tail truncation | `False` |
-| `--no-copy` | — | Disable automatic clipboard copy of SOC Ticket Note on interactive runs | `False` |
-| `--no-sigma` | — | Disable automatic Sigma YAML output on non-benign interactive runs | `False` |
 
 ### Output & Detection
 | Flag | Argument | Description | Default |
