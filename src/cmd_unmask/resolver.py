@@ -609,18 +609,20 @@ def _replace_bash_ifs_outside_quotes(text: str) -> tuple[str, bool]:
     return "".join(out), changed
 
 
-def _fold_pass(text: str) -> tuple[str, set[str]]:
-    """Execute a single bottom-up static reduction pass."""
-    reducers: set[str] = set()
-    curr = text
+def _decode_b64_text(raw_quoted: str, encoding: str = "utf-8") -> str | None:
+    """Decode a quoted/unquoted Base64 string with automatic padding normalization."""
+    b64_str = _unquote(raw_quoted).strip()
+    missing_pad = len(b64_str) % 4
+    if missing_pad:
+        b64_str += "=" * (4 - missing_pad)
+    try:
+        return base64.b64decode(b64_str).decode(encoding, errors="replace")
+    except Exception:
+        return None
 
-    # 1. Bash ANSI-C quoting: $'\x63\x75\x72\x6c' -> 'curl'
-    def _repl_ansi_c(m: re.Match[str]) -> str:
-        reducers.add("bash_ansi_c")
-        return _quote_single(_decode_ansi_c_escapes(m.group(1)))
 
-    curr = _BASH_ANSI_C_RE.sub(_repl_ansi_c, curr)
-
+def _fold_powershell(curr: str, reducers: set[str]) -> str:
+    """Run PowerShell static expression reducers on curr."""
     # 2. [char] casts: [char]105 -> 'i'
     def _repl_char_cast(m: re.Match[str]) -> str:
         raw_num = m.group(1) or m.group(2)
@@ -725,18 +727,12 @@ def _fold_pass(text: str) -> tuple[str, set[str]]:
     # 9. .NET [Text.Encoding]::UTF8/Unicode/ASCII.GetString([Convert]::FromBase64String('...'))
     def _repl_dotnet_b64(m: re.Match[str]) -> str:
         enc_name = m.group(1).lower()
-        b64_str = _unquote(m.group(2)).strip()
-        try:
-            missing_pad = len(b64_str) % 4
-            if missing_pad:
-                b64_str += "=" * (4 - missing_pad)
-            raw_bytes = base64.b64decode(b64_str)
-            py_enc = "utf-16le" if enc_name == "unicode" else ("ascii" if enc_name == "ascii" else "utf-8")
-            decoded = raw_bytes.decode(py_enc, errors="replace")
-            reducers.add("dotnet_frombase64_getstring")
-            return _quote_single(decoded)
-        except Exception:
+        py_enc = "utf-16le" if enc_name == "unicode" else ("ascii" if enc_name == "ascii" else "utf-8")
+        decoded = _decode_b64_text(m.group(2), py_enc)
+        if decoded is None:
             return m.group(0)
+        reducers.add("dotnet_frombase64_getstring")
+        return _quote_single(decoded)
 
     curr = _DOTNET_B64_GETSTRING_RE.sub(_repl_dotnet_b64, curr)
 
@@ -763,7 +759,11 @@ def _fold_pass(text: str) -> tuple[str, set[str]]:
     # 12. PowerShell bounded multi-line symbol-table resolution & [array]::Reverse($x)
     curr, ps_sym_reducers = _resolve_ps_symbol_table(curr)
     reducers.update(ps_sym_reducers)
+    return curr
 
+
+def _fold_bash(curr: str, reducers: set[str]) -> str:
+    """Run Bash variable/parameter expansion and inline pipeline reducers on curr."""
     # 13. Bash variable assignment & ${var//a/b} parameter expansion
     bash_vars: dict[str, str] = {}
     for m in _BASH_VAR_ASSIGN_RE.finditer(curr):
@@ -789,16 +789,11 @@ def _fold_pass(text: str) -> tuple[str, set[str]]:
 
     # 14. Bash inline echo pipelines: base64 -d, rev, tr
     def _repl_bash_b64(m: re.Match[str]) -> str:
-        b64_str = _unquote(m.group(1)).strip()
-        try:
-            missing_pad = len(b64_str) % 4
-            if missing_pad:
-                b64_str += "=" * (4 - missing_pad)
-            decoded = base64.b64decode(b64_str).decode("utf-8", errors="replace")
-            reducers.add("bash_echo_base64")
-            return decoded
-        except Exception:
+        decoded = _decode_b64_text(m.group(1), "utf-8")
+        if decoded is None:
             return m.group(0)
+        reducers.add("bash_echo_base64")
+        return decoded
 
     curr = _BASH_ECHO_B64_RE.sub(_repl_bash_b64, curr)
 
@@ -851,7 +846,11 @@ def _fold_pass(text: str) -> tuple[str, set[str]]:
         return decoded
 
     curr = _BASH_PRINTF_ESC_RE.sub(_repl_bash_printf, curr)
+    return curr
 
+
+def _fold_vbscript(curr: str, reducers: set[str]) -> str:
+    """Run VBScript Chr/ExecuteGlobal reducers on curr."""
     # 17. VBScript Chr(N)/ChrW(N) and Execute/ExecuteGlobal/Eval wrapper unwrapping
     def _repl_vbs_chr(m: re.Match[str]) -> str:
         code = _eval_vbs_int(m.group(1))
@@ -869,8 +868,23 @@ def _fold_pass(text: str) -> tuple[str, set[str]]:
         reducers.add("vbs_exec_unwrap")
         return inner
 
-    curr = _VBS_EXEC_WRAPPER_RE.sub(_repl_vbs_exec, curr)
+    return _VBS_EXEC_WRAPPER_RE.sub(_repl_vbs_exec, curr)
 
+
+def _fold_pass(text: str) -> tuple[str, set[str]]:
+    """Execute a single bottom-up static reduction pass."""
+    reducers: set[str] = set()
+    curr = text
+
+    # 1. Bash ANSI-C quoting: $'\x63\x75\x72\x6c' -> 'curl'
+    def _repl_ansi_c(m: re.Match[str]) -> str:
+        reducers.add("bash_ansi_c")
+        return _quote_single(_decode_ansi_c_escapes(m.group(1)))
+
+    curr = _BASH_ANSI_C_RE.sub(_repl_ansi_c, curr)
+    curr = _fold_powershell(curr, reducers)
+    curr = _fold_bash(curr, reducers)
+    curr = _fold_vbscript(curr, reducers)
     return curr, reducers
 
 
