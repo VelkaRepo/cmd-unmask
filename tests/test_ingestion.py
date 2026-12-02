@@ -207,6 +207,19 @@ class TestBatchSiemIngestionAndUnescaping(unittest.TestCase):
                     self.assertEqual(vb.severity, vnb.severity)
                     self.assertEqual(vb.risk_score, vnb.risk_score)
 
+    def test_ingest_source_stdin_parses_siem_jsonl(self) -> None:
+        from cmd_unmask.ingestion import ingest_source
+
+        jsonl_payload = "\n".join([
+            json.dumps({"CommandLine": "whoami", "Image": "C:\\Windows\\System32\\whoami.exe"}),
+            json.dumps({"command_line": "ipconfig /all"}),
+        ])
+        records = ingest_source(stdin_text=jsonl_payload)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0].command_text, "whoami")
+        self.assertEqual(records[0].image, "C:\\Windows\\System32\\whoami.exe")
+        self.assertEqual(records[1].command_text, "ipconfig /all")
+
 
 if __name__ == "__main__":
     unittest.main()

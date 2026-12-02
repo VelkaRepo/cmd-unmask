@@ -337,7 +337,7 @@ def ingest_source(
     if cmd is not None:
         return [ingest_single_command(cmd, source_id="cli")]
     if stdin_text is not None:
-        return [ingest_single_command(stdin_text, source_id="stdin")]
+        return ingest_text_or_siem(stdin_text, source_id="stdin", custom_field=custom_field)
     return []
 
 

@@ -370,16 +370,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
     elif not sys.stdin.isatty():
         stdin_text = sys.stdin.read()
-        records.extend(
-            ingest_text_or_siem(
-                stdin_text,
-                source_id="stdin",
-                custom_field=args.field,
-                image=args.image,
-                parent_image=args.parent,
-                parent_command=args.parent_cmd,
-            )
-        )
+        records.extend(ingest_source(stdin_text=stdin_text, custom_field=args.field))
     else:
         clip_text = get_clipboard_text()
         if clip_text and clip_text.strip():
