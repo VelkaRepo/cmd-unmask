@@ -121,7 +121,7 @@ def _extract_selection_keywords(verdict: TriageVerdict, max_keywords: int = 8) -
     for match in verdict.behavioral_matches:
         if len(keywords) >= max_keywords:
             break
-        if match.evidence:
+        if match.evidence and not match.evidence.startswith("node_"):
             _add(match.evidence)
 
     payload = verdict.primary_unmasked_payload

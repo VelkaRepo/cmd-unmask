@@ -185,6 +185,7 @@ class TestSigmaRuleGenerator(unittest.TestCase):
         yaml_text = render_sigma_yaml(rule)
         self.assertIn("198.51.100.42", yaml_text)
         self.assertIn(sha256, yaml_text)
+        self.assertNotIn("node_0 -> node_1", yaml_text)
         self.assertEqual(_format_yaml_scalar("line1\nline2\r\nline3", force_quote=True), "'line1 line2 line3'")
 
 
