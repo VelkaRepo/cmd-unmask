@@ -73,7 +73,7 @@ def correlate_triage(
     flag_notes = explain_execution_flags(primary_unmasked_payload) or explain_execution_flags(original_command)
 
     net_iocs = [i for i in iocs if i.ioc_type in ("url", "domain", "ipv4", "ipv6")]
-    file_iocs = [i for i in iocs if i.ioc_type in ("file_path", "path")]
+    file_iocs = [i for i in iocs if i.ioc_type == "filepath"]
     classified_net = [(i, classify_network_target(i.raw_value, i.ioc_type)) for i in net_iocs]
 
     # Build concise, natural analyst prose Executive Brief (<= ~160 chars)

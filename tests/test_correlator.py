@@ -118,6 +118,44 @@ class TestBriefAndPlaybookRenderer(unittest.TestCase):
         self.assertIn("[3] NEXT STEPS", pretty)
         self.assertIn("Benign administrative", pretty)
 
+    def test_correlator_collects_filepath_iocs_into_playbook(self) -> None:
+        from cmd_unmask.correlator import correlate_triage
+        from cmd_unmask.models import BehavioralMatch, ExtractedIOC, PayloadNode, Severity, UnpackingDAG
+
+        node = PayloadNode(node_id="node_0", text="rundll32.exe /opt/staging/payload.dll,Entry", depth=0)
+        dag = UnpackingDAG(root_id="node_0", nodes={"node_0": node}, primary_leaf_id="node_0")
+        iocs = [
+            ExtractedIOC(
+                ioc_type="filepath",
+                raw_value="/opt/staging/payload.dll",
+                defanged_value="/opt/staging/payload.dll",
+                source_node_id="node_0",
+            )
+        ]
+        matches = [
+            BehavioralMatch(
+                rule_id="LOLBIN_RUNDLL32",
+                name="Rundll32 Proxy Execution",
+                mitre_id="T1218.011",
+                tactic="Defense Evasion",
+                weight=30,
+                evidence="rundll32.exe",
+                source_node_id="node_0",
+            )
+        ]
+        _, steps = correlate_triage(
+            original_command=node.text,
+            primary_unmasked_payload=node.text,
+            dag=dag,
+            iocs=iocs,
+            behavioral_matches=matches,
+            capabilities=[],
+            verdict_rationale="Verdict MEDIUM",
+            severity=Severity.MEDIUM,
+            risk_score=40,
+        )
+        self.assertTrue(any("/opt/staging/payload.dll" in s for s in steps))
+
 
 if __name__ == "__main__":
     unittest.main()
