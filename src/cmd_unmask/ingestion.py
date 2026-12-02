@@ -216,8 +216,105 @@ def ingest_file(file_path: str, custom_field: str | None = None) -> list[Ingesti
     """Ingest batch artifacts from a line-delimited text, JSON, or JSONL file."""
     path = Path(file_path)
     label = path.name
+    candidate_fields: tuple[str, ...] = (
+        (custom_field,) if custom_field else DEFAULT_SIEM_FIELDS
+    )
+    suffix = path.suffix.lower()
+
     try:
-        content = path.read_text(encoding="utf-8-sig", errors="replace")
+        with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+            first_char = ""
+            while True:
+                ch = fh.read(1)
+                if not ch:
+                    break
+                if not ch.isspace():
+                    first_char = ch
+                    break
+
+            if not first_char:
+                return [
+                    IngestionRecord(
+                        source_id=label,
+                        raw_input="",
+                        command_text="",
+                        warnings=["Input file is empty."],
+                    )
+                ]
+
+            if suffix == ".json" or first_char == "[":
+                fh.seek(0)
+                stripped = fh.read().lstrip("\ufeff").strip()
+                try:
+                    parsed = json.loads(stripped)
+                    if isinstance(parsed, list):
+                        return [
+                            _record_from_json_obj(
+                                item,
+                                source_id=f"{label}:{idx}",
+                                raw_input=json.dumps(item),
+                                candidate_fields=candidate_fields,
+                            )
+                            for idx, item in enumerate(parsed, start=1)
+                        ]
+                    if isinstance(parsed, dict):
+                        return [
+                            _record_from_json_obj(
+                                parsed,
+                                source_id=f"{label}:1",
+                                raw_input=stripped,
+                                candidate_fields=candidate_fields,
+                            )
+                        ]
+                except Exception:
+                    pass
+                lines_iter = iter(stripped.splitlines())
+                is_jsonl_mode = suffix in (".jsonl", ".json") or first_char == "{"
+            else:
+                fh.seek(0)
+                lines_iter = fh
+                is_jsonl_mode = suffix == ".jsonl" or first_char == "{"
+
+            records: list[IngestionRecord] = []
+            for line_num, raw_line in enumerate(lines_iter, start=1):
+                clean_raw_line = raw_line.rstrip("\r\n").lstrip("\ufeff")
+                line = clean_raw_line.strip()
+                if not line:
+                    continue
+                if not is_jsonl_mode and line.startswith("{"):
+                    is_jsonl_mode = True
+                src_id = f"{label}:{line_num}"
+                if is_jsonl_mode:
+                    try:
+                        parsed_line = json.loads(line)
+                        records.append(
+                            _record_from_json_obj(
+                                parsed_line,
+                                source_id=src_id,
+                                raw_input=clean_raw_line,
+                                candidate_fields=candidate_fields,
+                            )
+                        )
+                    except Exception as exc:
+                        cleaned = unescape_outer_siem_wrapper(line)
+                        records.append(
+                            IngestionRecord(
+                                source_id=src_id,
+                                raw_input=clean_raw_line,
+                                command_text=cleaned,
+                                warnings=[f"Corrupt JSON line at {src_id}: {exc}; falling back to raw command"],
+                            )
+                        )
+                else:
+                    cleaned = unescape_outer_siem_wrapper(line)
+                    records.append(
+                        IngestionRecord(
+                            source_id=src_id,
+                            raw_input=clean_raw_line,
+                            command_text=cleaned,
+                            warnings=[],
+                        )
+                    )
     except Exception as exc:
         return [
             IngestionRecord(
@@ -228,90 +325,6 @@ def ingest_file(file_path: str, custom_field: str | None = None) -> list[Ingesti
             )
         ]
 
-    candidate_fields: tuple[str, ...] = (
-        (custom_field,) if custom_field else DEFAULT_SIEM_FIELDS
-    )
-    content = content.lstrip("\ufeff")
-    stripped = content.strip()
-    if not stripped:
-        return [
-            IngestionRecord(
-                source_id=label,
-                raw_input="",
-                command_text="",
-                warnings=["Input file is empty."],
-            )
-        ]
-
-    suffix = path.suffix.lower()
-    if suffix == ".json" or stripped.startswith("["):
-        try:
-            parsed = json.loads(stripped)
-            if isinstance(parsed, list):
-                return [
-                    _record_from_json_obj(
-                        item,
-                        source_id=f"{label}:{idx}",
-                        raw_input=json.dumps(item),
-                        candidate_fields=candidate_fields,
-                    )
-                    for idx, item in enumerate(parsed, start=1)
-                ]
-            if isinstance(parsed, dict):
-                return [
-                    _record_from_json_obj(
-                        parsed,
-                        source_id=f"{label}:1",
-                        raw_input=stripped,
-                        candidate_fields=candidate_fields,
-                    )
-                ]
-        except Exception:
-            pass
-
-    lines = content.splitlines()
-    is_jsonl_mode = suffix in (".jsonl", ".json") or any(
-        ln.lstrip().startswith("{") for ln in lines if ln.strip()
-    )
-
-    records: list[IngestionRecord] = []
-    for line_num, raw_line in enumerate(lines, start=1):
-        clean_raw_line = raw_line.lstrip("\ufeff")
-        line = clean_raw_line.strip()
-        if not line:
-            continue
-        src_id = f"{label}:{line_num}"
-        if is_jsonl_mode:
-            try:
-                parsed_line = json.loads(line)
-                records.append(
-                    _record_from_json_obj(
-                        parsed_line,
-                        source_id=src_id,
-                        raw_input=clean_raw_line,
-                        candidate_fields=candidate_fields,
-                    )
-                )
-            except Exception as exc:
-                cleaned = unescape_outer_siem_wrapper(line)
-                records.append(
-                    IngestionRecord(
-                        source_id=src_id,
-                        raw_input=clean_raw_line,
-                        command_text=cleaned,
-                        warnings=[f"Corrupt JSON line at {src_id}: {exc}; falling back to raw command"],
-                    )
-                )
-        else:
-            cleaned = unescape_outer_siem_wrapper(line)
-            records.append(
-                IngestionRecord(
-                    source_id=src_id,
-                    raw_input=clean_raw_line,
-                    command_text=cleaned,
-                    warnings=[],
-                )
-            )
     if not records:
         return [
             IngestionRecord(
