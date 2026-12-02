@@ -347,6 +347,26 @@ def extract_iocs_from_text(
     occupied_spans: list[tuple[int, int]] = []
     hex_skip = {h.lower() for h in (decoded_hex_blobs or set())}
 
+    def _emit_ioc(
+        ioc_type: str,
+        raw_value: str,
+        span_start: int,
+        span_end: int,
+        *,
+        is_cloud_metadata: bool = False,
+        defang: bool = True,
+    ) -> None:
+        occupied_spans.append((span_start, span_end))
+        results.append(
+            ExtractedIOC(
+                ioc_type=ioc_type,
+                raw_value=raw_value,
+                defanged_value=defang_ioc(ioc_type, raw_value) if defang else raw_value,
+                source_node_id=source_node_id,
+                is_cloud_metadata=is_cloud_metadata,
+            )
+        )
+
     # 1. URLs (plus authority hostname/IP extraction)
     for m in _URL_RE.finditer(text):
         raw_url = m.group(1).rstrip(",.;'\")>]")
@@ -403,78 +423,20 @@ def extract_iocs_from_text(
                             )
                         )
 
-    # 2. Named Pipes (before filepaths)
-    for m in _NAMED_PIPE_RE.finditer(text):
-        if _overlaps_spans(m.start(1), m.end(1), occupied_spans):
-            continue
-        raw_pipe = m.group(1).rstrip(",.;'\")")
-        occupied_spans.append((m.start(1), m.start(1) + len(raw_pipe)))
-        results.append(
-            ExtractedIOC(
-                ioc_type="named_pipe",
-                raw_value=raw_pipe,
-                defanged_value=defang_ioc("named_pipe", raw_pipe),
-                source_node_id=source_node_id,
-            )
-        )
-
-    # 3. Registry Keys
-    for m in _REGISTRY_KEY_RE.finditer(text):
-        if _overlaps_spans(m.start(1), m.end(1), occupied_spans):
-            continue
-        raw_reg = m.group(1).rstrip(",.;'\")")
-        occupied_spans.append((m.start(1), m.start(1) + len(raw_reg)))
-        results.append(
-            ExtractedIOC(
-                ioc_type="registry_key",
-                raw_value=raw_reg,
-                defanged_value=defang_ioc("registry_key", raw_reg),
-                source_node_id=source_node_id,
-            )
-        )
-
-    # 4. Windows & POSIX Filepaths
-    for m in _QUOTED_WIN_FILEPATH_RE.finditer(text):
-        if _overlaps_spans(m.start(1), m.end(1), occupied_spans):
-            continue
-        raw_fp = m.group(1).rstrip(",.;'\")")
-        occupied_spans.append((m.start(0), m.end(0)))
-        results.append(
-            ExtractedIOC(
-                ioc_type="filepath",
-                raw_value=raw_fp,
-                defanged_value=defang_ioc("filepath", raw_fp),
-                source_node_id=source_node_id,
-            )
-        )
-
-    for m in _WIN_FILEPATH_RE.finditer(text):
-        if _overlaps_spans(m.start(1), m.end(1), occupied_spans):
-            continue
-        raw_fp = m.group(1).rstrip(",.;'\")")
-        occupied_spans.append((m.start(1), m.start(1) + len(raw_fp)))
-        results.append(
-            ExtractedIOC(
-                ioc_type="filepath",
-                raw_value=raw_fp,
-                defanged_value=defang_ioc("filepath", raw_fp),
-                source_node_id=source_node_id,
-            )
-        )
-
-    for m in _POSIX_FILEPATH_RE.finditer(text):
-        if _overlaps_spans(m.start(1), m.end(1), occupied_spans):
-            continue
-        raw_fp = m.group(1).rstrip(",.;'\")")
-        occupied_spans.append((m.start(1), m.start(1) + len(raw_fp)))
-        results.append(
-            ExtractedIOC(
-                ioc_type="filepath",
-                raw_value=raw_fp,
-                defanged_value=defang_ioc("filepath", raw_fp),
-                source_node_id=source_node_id,
-            )
-        )
+    # 2. Named Pipes, 3. Registry Keys, 4. Windows & POSIX Filepaths
+    for ioc_type, pattern, full_match_span in (
+        ("named_pipe", _NAMED_PIPE_RE, False),
+        ("registry_key", _REGISTRY_KEY_RE, False),
+        ("filepath", _QUOTED_WIN_FILEPATH_RE, True),
+        ("filepath", _WIN_FILEPATH_RE, False),
+        ("filepath", _POSIX_FILEPATH_RE, False),
+    ):
+        for m in pattern.finditer(text):
+            if _overlaps_spans(m.start(1), m.end(1), occupied_spans):
+                continue
+            raw_val = m.group(1).rstrip(",.;'\")")
+            span_start, span_end = (m.start(0), m.end(0)) if full_match_span else (m.start(1), m.start(1) + len(raw_val))
+            _emit_ioc(ioc_type, raw_val, span_start, span_end)
 
     # 5. IPv4 Addresses
     for m in _IPV4_CANDIDATE_RE.finditer(text):
@@ -485,17 +447,7 @@ def extract_iocs_from_text(
             ipaddress.IPv4Address(cand)
         except ValueError:
             continue
-        occupied_spans.append((m.start(1), m.end(1)))
-        is_meta_ip = cand in CLOUD_METADATA_ENDPOINTS
-        results.append(
-            ExtractedIOC(
-                ioc_type="ipv4",
-                raw_value=cand,
-                defanged_value=defang_ioc("ipv4", cand),
-                source_node_id=source_node_id,
-                is_cloud_metadata=is_meta_ip,
-            )
-        )
+        _emit_ioc("ipv4", cand, m.start(1), m.end(1), is_cloud_metadata=cand in CLOUD_METADATA_ENDPOINTS)
 
     # 6. IPv6 Addresses
     for m in _IPV6_CANDIDATE_RE.finditer(text):
@@ -506,56 +458,27 @@ def extract_iocs_from_text(
             ipaddress.IPv6Address(cand)
         except ValueError:
             continue
-        occupied_spans.append((m.start(1), m.end(1)))
-        results.append(
-            ExtractedIOC(
-                ioc_type="ipv6",
-                raw_value=cand,
-                defanged_value=defang_ioc("ipv6", cand),
-                source_node_id=source_node_id,
-            )
-        )
+        _emit_ioc("ipv6", cand, m.start(1), m.end(1))
 
     # 7. Cryptographic Hashes (MD5 / SHA1 / SHA256)
     for m in _HASH_CANDIDATE_RE.finditer(text):
         if _overlaps_spans(m.start(1), m.end(1), occupied_spans):
             continue
-        cand = m.group(1)
-        cand_low = cand.lower()
-        # Reject uniform repeating characters (e.g. 'a' * 32)
-        if len(set(cand_low)) <= 2:
-            continue
-        # Reject hex blobs that were decoded as hex commands or are pure ASCII text
-        if cand_low in hex_skip or _is_likely_ascii_hex_blob(cand_low):
+        cand_low = m.group(1).lower()
+        # Reject uniform repeating characters (e.g. 'a' * 32) or decoded hex/ASCII blobs
+        if len(set(cand_low)) <= 2 or cand_low in hex_skip or _is_likely_ascii_hex_blob(cand_low):
             continue
         hlen = len(cand_low)
         htype = "hash_md5" if hlen == 32 else ("hash_sha1" if hlen == 40 else "hash_sha256")
-        occupied_spans.append((m.start(1), m.end(1)))
-        results.append(
-            ExtractedIOC(
-                ioc_type=htype,
-                raw_value=cand_low,
-                defanged_value=cand_low,
-                source_node_id=source_node_id,
-            )
-        )
+        _emit_ioc(htype, cand_low, m.start(1), m.end(1), defang=False)
 
     # 8. Standalone Domains
     for m in _DOMAIN_CANDIDATE_RE.finditer(text):
         if _overlaps_spans(m.start(1), m.end(1), occupied_spans):
             continue
         cand = m.group(1)
-        if not _is_valid_standalone_domain(cand, text, m.start(1), m.end(1)):
-            continue
-        occupied_spans.append((m.start(1), m.end(1)))
-        results.append(
-            ExtractedIOC(
-                ioc_type="domain",
-                raw_value=cand,
-                defanged_value=defang_ioc("domain", cand),
-                source_node_id=source_node_id,
-            )
-        )
+        if _is_valid_standalone_domain(cand, text, m.start(1), m.end(1)):
+            _emit_ioc("domain", cand, m.start(1), m.end(1))
 
     return results
 
