@@ -388,6 +388,37 @@ def unpack_dag(command_text: str, config: TriageConfig | None = None) -> Unpacki
         queue.append(candidate)
         return candidate
 
+    def _emit_decoded(
+        parent: PayloadNode,
+        span_start: int,
+        span_end: int,
+        is_full_span: bool,
+        decoded_text: str,
+        technique: str,
+        params: dict[str, Any],
+        warn_truncated: bool = False,
+    ) -> None:
+        if warn_truncated:
+            trunc_warn = "Input Base64 appears truncated; payload decoded partially."
+            if trunc_warn not in warnings:
+                warnings.append(trunc_warn)
+        _add_child(
+            parent=parent,
+            child_text=decoded_text,
+            technique=technique,
+            parameters=params,
+            is_reconstructed=False,
+        )
+        if not is_full_span:
+            spliced = _splice_reconstructed(parent.text, span_start, span_end, decoded_text)
+            _add_child(
+                parent=parent,
+                child_text=spliced,
+                technique=technique,
+                parameters={**params, "reconstructed": True},
+                is_reconstructed=True,
+            )
+
     while queue:
         if (time.monotonic() - start_time) > cfg.timeout_seconds:
             truncated = True
@@ -463,24 +494,15 @@ def unpack_dag(command_text: str, config: TriageConfig | None = None) -> Unpacki
             if valid_cc and len(chars) >= 6:
                 decoded_cc = "".join(chars)
                 if _passes_rigidity_gate(decoded_cc):
-                    _add_child(
-                        parent=curr_node,
-                        child_text=decoded_cc,
-                        technique="charcode_decode",
-                        parameters={"count": len(chars)},
-                        is_reconstructed=False,
+                    _emit_decoded(
+                        curr_node,
+                        m_cc.start(),
+                        m_cc.end(),
+                        m_cc.group(0).strip() == text.strip(),
+                        decoded_cc,
+                        "charcode_decode",
+                        {"count": len(chars)},
                     )
-                    if m_cc.group(0).strip() != text.strip():
-                        spliced = _splice_reconstructed(
-                            text, m_cc.start(), m_cc.end(), decoded_cc
-                        )
-                        _add_child(
-                            parent=curr_node,
-                            child_text=spliced,
-                            technique="charcode_decode",
-                            parameters={"count": len(chars), "reconstructed": True},
-                            is_reconstructed=True,
-                        )
 
         # C3. Hex spans
         for m_hex in _HEX_SPAN_RE.finditer(text):
@@ -494,24 +516,15 @@ def unpack_dag(command_text: str, config: TriageConfig | None = None) -> Unpacki
             decoded_pair = _decode_bytes_to_text(raw_hex_bytes)
             if decoded_pair is not None:
                 decoded_hex, enc_used = decoded_pair[:2]
-                _add_child(
-                    parent=curr_node,
-                    child_text=decoded_hex,
-                    technique="hex_decode",
-                    parameters={"encoding": enc_used},
-                    is_reconstructed=False,
+                _emit_decoded(
+                    curr_node,
+                    m_hex.start(),
+                    m_hex.end(),
+                    m_hex.group(0).strip() == text.strip(),
+                    decoded_hex,
+                    "hex_decode",
+                    {"encoding": enc_used},
                 )
-                if m_hex.group(0).strip() != text.strip():
-                    spliced = _splice_reconstructed(
-                        text, m_hex.start(), m_hex.end(), decoded_hex
-                    )
-                    _add_child(
-                        parent=curr_node,
-                        child_text=spliced,
-                        technique="hex_decode",
-                        parameters={"encoding": enc_used, "reconstructed": True},
-                        is_reconstructed=True,
-                    )
 
         # C4. Base64 spans (standard + URL-safe, unpadded, UTF-16LE/UTF-8, Gzip/Deflate, XOR)
         for m_b64 in _find_base64_candidates(text):
@@ -520,6 +533,7 @@ def unpack_dag(command_text: str, config: TriageConfig | None = None) -> Unpacki
             if b64_res is None:
                 continue
             raw_b64, pad_reconstructed = b64_res
+            is_full_b64 = span_str == text.strip()
 
             if raw_b64.startswith(b"\x1f\x8b"):
                 decomp, err = _chunked_decompress(
@@ -533,28 +547,16 @@ def unpack_dag(command_text: str, config: TriageConfig | None = None) -> Unpacki
                     dec_pair = _decode_bytes_to_text(decomp)
                     if dec_pair is not None:
                         dec_text, enc_used = dec_pair[:2]
-                        if pad_reconstructed:
-                            trunc_warn = "Input Base64 appears truncated; payload decoded partially."
-                            if trunc_warn not in warnings:
-                                warnings.append(trunc_warn)
-                        _add_child(
-                            parent=curr_node,
-                            child_text=dec_text,
-                            technique="base64_gzip_decode",
-                            parameters={"encoding": enc_used},
-                            is_reconstructed=False,
+                        _emit_decoded(
+                            curr_node,
+                            m_b64.start(),
+                            m_b64.end(),
+                            is_full_b64,
+                            dec_text,
+                            "base64_gzip_decode",
+                            {"encoding": enc_used},
+                            warn_truncated=pad_reconstructed,
                         )
-                        if span_str != text.strip():
-                            spliced = _splice_reconstructed(
-                                text, m_b64.start(), m_b64.end(), dec_text
-                            )
-                            _add_child(
-                                parent=curr_node,
-                                child_text=spliced,
-                                technique="base64_gzip_decode",
-                                parameters={"encoding": enc_used, "reconstructed": True},
-                                is_reconstructed=True,
-                            )
                         continue
 
             if "deflatestream" in text.lower() or "io.compression" in text.lower():
@@ -568,28 +570,16 @@ def unpack_dag(command_text: str, config: TriageConfig | None = None) -> Unpacki
                         dec_pair = _decode_bytes_to_text(decomp)
                         if dec_pair is not None:
                             dec_text, enc_used = dec_pair[:2]
-                            if pad_reconstructed:
-                                trunc_warn = "Input Base64 appears truncated; payload decoded partially."
-                                if trunc_warn not in warnings:
-                                    warnings.append(trunc_warn)
-                            _add_child(
-                                parent=curr_node,
-                                child_text=dec_text,
-                                technique="base64_deflate_decode",
-                                parameters={"encoding": enc_used},
-                                is_reconstructed=False,
+                            _emit_decoded(
+                                curr_node,
+                                m_b64.start(),
+                                m_b64.end(),
+                                is_full_b64,
+                                dec_text,
+                                "base64_deflate_decode",
+                                {"encoding": enc_used},
+                                warn_truncated=pad_reconstructed,
                             )
-                            if span_str != text.strip():
-                                spliced = _splice_reconstructed(
-                                    text, m_b64.start(), m_b64.end(), dec_text
-                                )
-                                _add_child(
-                                    parent=curr_node,
-                                    child_text=spliced,
-                                    technique="base64_deflate_decode",
-                                    parameters={"encoding": enc_used, "reconstructed": True},
-                                    is_reconstructed=True,
-                                )
                             break
 
             if explicit_xor_keys:
@@ -599,62 +589,34 @@ def unpack_dag(command_text: str, config: TriageConfig | None = None) -> Unpacki
                     dec_pair = _decode_bytes_to_text(xored_bytes)
                     if dec_pair is not None:
                         dec_text, enc_used, unit_incomplete = dec_pair
-                        if pad_reconstructed or unit_incomplete:
-                            trunc_warn = "Input Base64 appears truncated; payload decoded partially."
-                            if trunc_warn not in warnings:
-                                warnings.append(trunc_warn)
                         xor_matched = True
-                        _add_child(
-                            parent=curr_node,
-                            child_text=dec_text,
-                            technique="xor_explicit",
-                            parameters={"key": hex(xk), "encoding": enc_used},
-                            is_reconstructed=False,
+                        _emit_decoded(
+                            curr_node,
+                            m_b64.start(),
+                            m_b64.end(),
+                            is_full_b64,
+                            dec_text,
+                            "xor_explicit",
+                            {"key": hex(xk), "encoding": enc_used},
+                            warn_truncated=pad_reconstructed or unit_incomplete,
                         )
-                        if span_str != text.strip():
-                            spliced = _splice_reconstructed(
-                                text, m_b64.start(), m_b64.end(), dec_text
-                            )
-                            _add_child(
-                                parent=curr_node,
-                                child_text=spliced,
-                                technique="xor_explicit",
-                                parameters={
-                                    "key": hex(xk),
-                                    "encoding": enc_used,
-                                    "reconstructed": True,
-                                },
-                                is_reconstructed=True,
-                            )
                 if xor_matched:
                     continue
 
             dec_pair = _decode_bytes_to_text(raw_b64)
             if dec_pair is not None:
                 dec_text, enc_used, unit_incomplete = dec_pair
-                if pad_reconstructed or unit_incomplete:
-                    trunc_warn = "Input Base64 appears truncated; payload decoded partially."
-                    if trunc_warn not in warnings:
-                        warnings.append(trunc_warn)
                 tech_name = "base64_utf16le" if enc_used == "utf-16le" else "base64_utf8"
-                _add_child(
-                    parent=curr_node,
-                    child_text=dec_text,
-                    technique=tech_name,
-                    parameters={"encoding": enc_used},
-                    is_reconstructed=False,
+                _emit_decoded(
+                    curr_node,
+                    m_b64.start(),
+                    m_b64.end(),
+                    is_full_b64,
+                    dec_text,
+                    tech_name,
+                    {"encoding": enc_used},
+                    warn_truncated=pad_reconstructed or unit_incomplete,
                 )
-                if span_str != text.strip():
-                    spliced = _splice_reconstructed(
-                        text, m_b64.start(), m_b64.end(), dec_text
-                    )
-                    _add_child(
-                        parent=curr_node,
-                        child_text=spliced,
-                        technique=tech_name,
-                        parameters={"encoding": enc_used, "reconstructed": True},
-                        is_reconstructed=True,
-                    )
             else:
                 unresolved_binary_blobs.append((curr_node, m_b64.start(), m_b64.end(), raw_b64))
 
@@ -664,20 +626,14 @@ def unpack_dag(command_text: str, config: TriageConfig | None = None) -> Unpacki
             bf_res = _try_fallback_xor_bruteforce(blob)
             if bf_res is not None:
                 bf_text, bf_key = bf_res
-                _add_child(
-                    parent=parent_node,
-                    child_text=bf_text,
-                    technique="xor_bruteforce",
-                    parameters={"key": hex(bf_key)},
-                    is_reconstructed=False,
-                )
-                spliced = _splice_reconstructed(parent_node.text, sp_start, sp_end, bf_text)
-                _add_child(
-                    parent=parent_node,
-                    child_text=spliced,
-                    technique="xor_bruteforce",
-                    parameters={"key": hex(bf_key), "reconstructed": True},
-                    is_reconstructed=True,
+                _emit_decoded(
+                    parent_node,
+                    sp_start,
+                    sp_end,
+                    False,
+                    bf_text,
+                    "xor_bruteforce",
+                    {"key": hex(bf_key)},
                 )
 
     dag = UnpackingDAG(
