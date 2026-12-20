@@ -777,7 +777,16 @@ def extract_capabilities(
             for path in _CAP_FILE_WRITE_DOTNET_RE.findall(text):
                 _add(f"File Write: {path}")
             for path in _CAP_REDIRECT_WRITE_RE.findall(text):
-                _add(f"File Write: {path}")
+                if path.lower() not in (
+                    "/dev/null",
+                    "/dev/random",
+                    "/dev/urandom",
+                    "/dev/zero",
+                    "/dev/tty",
+                    "/dev/stdout",
+                    "/dev/stderr",
+                ):
+                    _add(f"File Write: {path}")
             for key in _CAP_REG_KEY_RE.findall(text):
                 _add(f"Registry: {key}")
             for proc in _CAP_PROCESS_RE.findall(text):
