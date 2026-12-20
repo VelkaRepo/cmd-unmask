@@ -246,6 +246,28 @@ _NODE_RULES: tuple[_BehavioralRule, ...] = (
             re.IGNORECASE,
         ),
     ),
+    _BehavioralRule(
+        rule_id="LINUX_PROC_MASQUERADING",
+        name="Linux Process Name Masquerading (exec -a kernel thread)",
+        mitre_id="T1036.005",
+        tactic="Defense Evasion",
+        weight=45,
+        pattern=re.compile(
+            r"""\bexec\s+-a\s+['"]?\[[A-Za-z0-9_./:-]+\]['"]?""",
+            re.IGNORECASE,
+        ),
+    ),
+    _BehavioralRule(
+        rule_id="GSOCKET_C2_BACKDOOR",
+        name="Global Socket (gs-netcat) C2 Backdoor",
+        mitre_id="T1572",
+        tactic="Command and Control",
+        weight=40,
+        pattern=re.compile(
+            r"""(?:\bGS_ARGS\s*=\s*['"][^'"]*-k\b|\bgs-netcat\b)""",
+            re.IGNORECASE,
+        ),
+    ),
 )
 
 

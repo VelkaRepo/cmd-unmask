@@ -126,6 +126,23 @@ class TestVBScriptAndJScriptDeobfuscation(unittest.TestCase):
             self.assertEqual(verdict.severity, Severity.BENIGN, f"False positive on: {cmd}")
             self.assertEqual(verdict.risk_score, 0, f"Non-zero score on: {cmd}")
 
+    def test_linux_gsocket_and_exec_masquerading_syslog_critical(self) -> None:
+        import base64
+
+        inner = (
+            'GS_ARGS="-k /usr/share/app/.koality/tmp/s.dat -liqD" '
+            "/usr/bin/bash -c \"exec -a '[ipv6_addrconf]' '/usr/share/app/.koality/tmp/s'\""
+        )
+        b64 = base64.b64encode(inner.encode("utf-8")).decode("ascii")
+        syslog = f"<78>Dec 11 03:00:01 srv-geo-01 CROND[1907479]: (geoserver) CMD ({{ echo {b64}|base64 -d|bash;}})"
+        verdict = unmask_command(syslog, source_id="linux-gsocket-1")
+        self.assertEqual(verdict.severity, Severity.CRITICAL)
+        mitre_ids = {m.mitre_id for m in verdict.behavioral_matches}
+        self.assertIn("T1036.005", mitre_ids)
+        self.assertIn("T1572", mitre_ids)
+        self.assertIn("CROND", verdict.executive_brief)
+        self.assertNotIn("<78>Dec", verdict.executive_brief)
+
 
 if __name__ == "__main__":
     unittest.main()
