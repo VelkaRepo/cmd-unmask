@@ -165,17 +165,32 @@ def correlate_triage(
         )
 
     # Collect concrete file/staging paths from IOCs or capabilities
+    _skip_prefixes = ("/usr/bin/", "/bin/", "/sbin/", "/usr/sbin/")
+    _skip_exact = {
+        "/dev/null",
+        "/dev/random",
+        "/dev/urandom",
+        "/dev/zero",
+        "/dev/tty",
+        "/dev/stdout",
+        "/dev/stderr",
+    }
+
+    def _is_artifact_path(p: str) -> bool:
+        pl = p.lower()
+        return pl not in _skip_exact and not pl.startswith(_skip_prefixes)
+
     concrete_paths: list[str] = []
     for fi in file_iocs:
-        if fi.raw_value not in concrete_paths:
+        if _is_artifact_path(fi.raw_value) and fi.raw_value not in concrete_paths:
             concrete_paths.append(fi.raw_value)
     for cap in capabilities:
         if cap.startswith("File Write: "):
             p = cap.split("File Write: ", 1)[1]
-            if p not in concrete_paths:
+            if _is_artifact_path(p) and p not in concrete_paths:
                 concrete_paths.append(p)
     for m_path in re.findall(
-        r"""([A-Za-z]:\\(?:Users|Temp|ProgramData|Windows\\Temp)\\[^\s"';|&)]+|/(?:tmp|dev/shm)/[^\s"';|&)]+)""",
+        r"""([A-Za-z]:\\(?:Users|Temp|ProgramData|Windows\\Temp)\\[^\s"';|&)]+|(?<![A-Za-z0-9_./-])/(?:tmp|dev/shm)/[^\s"';|&)]+)""",
         primary_unmasked_payload,
         re.IGNORECASE,
     ):
