@@ -12,6 +12,11 @@ from cmd_unmask.knowledge import (
 from cmd_unmask.models import BehavioralMatch, ExtractedIOC, Severity, UnpackingDAG
 
 
+_SYSLOG_PROC_RE = re.compile(
+    r"^(?:<\d+>)?[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\S+\s+([A-Za-z0-9_.-]+)(?:\[\d+\])?:"
+)
+
+
 def _short_name(path: str | None) -> str:
     if not path:
         return ""
@@ -68,7 +73,12 @@ def correlate_triage(
     mitre_ids = {m.mitre_id for m in behavioral_matches}
     chain_layers = len(dag.get_provenance_chain(dag.primary_leaf_id))
 
-    target_token = image or (primary_unmasked_payload.split()[0] if primary_unmasked_payload.split() else "")
+    syslog_match = _SYSLOG_PROC_RE.match(primary_unmasked_payload.lstrip()) if not image else None
+    target_token = image or (
+        syslog_match.group(1)
+        if syslog_match
+        else (primary_unmasked_payload.split()[0] if primary_unmasked_payload.split() else "")
+    )
     profile = lookup_binary_profile(target_token)
     flag_notes = explain_execution_flags(primary_unmasked_payload) or explain_execution_flags(original_command)
 
@@ -96,6 +106,12 @@ def correlate_triage(
         action = "performing LSASS/credential dumping"
     elif "T1055" in mitre_ids:
         action = "using Win32 process-injection APIs"
+    elif "GSOCKET_C2_BACKDOOR" in rule_ids and "LINUX_PROC_MASQUERADING" in rule_ids:
+        action = "launching masqueraded gsocket C2 backdoor"
+    elif "GSOCKET_C2_BACKDOOR" in rule_ids:
+        action = "launching gsocket C2 backdoor"
+    elif "LINUX_PROC_MASQUERADING" in rule_ids:
+        action = "masquerading process name as a kernel thread"
     else:
         action = ""
 
