@@ -6,8 +6,8 @@
 
 [![Python 3.10+ stdlib-only](https://img.shields.io/badge/python-3.10%2B%20stdlib--only-blue.svg)](#)
 [![Dependencies: Zero](https://img.shields.io/badge/dependencies-zero-009688.svg)](#)
-[![Tests](https://img.shields.io/badge/tests-169%20passed-success.svg)](#)
-[![FPR: 0.0000](https://img.shields.io/badge/FPR-0.0000%20(79%20fixtures)-brightgreen.svg)](#)
+[![Tests](https://img.shields.io/badge/tests-173%20passed-success.svg)](#)
+[![FPR: 0.0000](https://img.shields.io/badge/FPR-0.0000%20(80%20fixtures)-brightgreen.svg)](#)
 
 [Quickstart](#quickstart) · [Architecture](#architecture) · [Detection Rigidity](#detection-rigidity) · [CLI Reference](#cli-reference) · [ADRs](docs/adr/README.md)
 
@@ -56,7 +56,25 @@ During live Tier-1/Tier-2 SOC triage, analysts lose minutes manually decoding ne
 <a id="quickstart"></a>
 ## Live Shift Quickstart
 
-### Installation
+### Portable Quick Start (No `git clone`, No `pip install`)
+
+Zero external dependencies — runs on **Python 3.10+ stdlib only**:
+
+1. **Download** `cmd-unmask-v1.0.0.zip` (or `.tar.gz`) from the GitHub **Releases** tab. *(Optional: verify with `SHA256SUMS.txt`.)*
+2. **Extract** the archive and open a terminal inside the `cmd-unmask-v1.0.0` folder.
+3. **Run** directly from your clipboard (no disk drop of malicious commands):
+
+```powershell
+# Windows PowerShell
+$env:PYTHONPATH="src"; python -m cmd_unmask -p --copy-note --show-note
+```
+
+```bash
+# Linux / macOS
+PYTHONPATH=src python3 -m cmd_unmask -p --copy-note --show-note
+```
+
+### Developer Installation (Optional)
 
 ```bash
 git clone https://github.com/VelkaRepo/cmd-unmask.git
@@ -116,7 +134,7 @@ cmd-unmask --benchmark -v
 <a id="detection-rigidity"></a>
 ## Detection Coverage & False-Positive Rigidity
 
-Validated against 79 labeled corpus fixtures (`41` malicious, `38` benign enterprise commands) with `Precision=1.0000`, `Recall=1.0000`, `FPR=0.0000`, and `p50 < 2ms` per command.
+Validated against 80 labeled corpus fixtures (`42` malicious, `38` benign enterprise commands) with `Precision=1.0000`, `Recall=1.0000`, `FPR=0.0000`, and `p50 < 2ms` per command.
 
 | Mechanism | Threat / Operational Coverage | False-Positive Rigidity |
 | :--- | :--- | :--- |
